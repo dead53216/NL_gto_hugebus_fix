@@ -42,11 +42,23 @@ ExternalStorageFacade$ItemHandlerMEFacade.insertExternal      (appeng)
 幽靈槽被填到 64 之後一律回 0 → AE2 認為「沒空間」而**完全停止推料**。那個陣列不存檔，
 所以重載世界會清空，於是「再吃掉 64 個 → 再堵死」循環。**先吃掉、後不發送，是同一個 bug 的兩段。**
 
+## Bug 2：同種材料沒有分倉
+
+裝配線要求「配方第 i 格材料進第 i 個輸入倉」。配方有**兩格相同材料**時，AE2 會分兩次插入
+（`AEProcessingPattern.pushInputsToExternalInventory`：`sparseInputs.length != inputs.length`
+時改成逐格 `pushInput`），但巨型總線容量無上限，兩次都被同一個倉吃光 → 第二個倉永遠空著，配方不成立。
+
+修 Bug 1 之前，這問題被「基底 `insert` 上限 64」意外遮住了。
+
 ## 修法
 
 在 AE2 的 `ExternalStorageFacade` 用 `@Redirect` 換掉 `insert(...)` 內呼叫 `insertExternal` 的那一下：
 **只在底下是巨型總線時**改用標準 `IItemHandler.insertItem` 逐槽插入（巨型總線對這條有正確覆寫），
 完全繞開兩版的 `insert`。其他容器一律原路放行 → 新舊 GTOCore 都吃得到。
+
+分倉規則（Bug 2）：**同一個 server tick 內（＝同一次樣板推送），已經收過料的巨型總線會被跳過**，
+逼第二份相同材料落到下一個倉。跳過後若還有剩，再**不設限跑一次補完**——
+確保收到的量絕不會比不分倉時少，不會製造新的吞物品。
 
 - 用 `@Redirect` 而非 `@Inject(HEAD)+cancel`：後者會跳過 `insert` 尾端的 `changeListener.run()`，
   AE2 靠它通知網路內容變動。
@@ -69,7 +81,7 @@ ExternalStorageFacade$ItemHandlerMEFacade.insertExternal      (appeng)
 
 `logs/latest.log` 搜 `[hugebusfix]`，**進世界後**應該有三行：
 
-1. `已載入 v1.0.3：...` —— mod 進來了。
+1. `已載入 v1.0.4：...` —— mod 進來了。
 2. `自檢 1/2：mixin 已套用到 appeng.me.storage.ExternalStorageFacade ✓ 修復生效中。`
    —— **直接斷定**，不靠「有沒有攔截記錄」這種會被「剛好沒觸發」混淆的間接證據：
    mixin 會把空標記介面 `HugeBusFixAeApplied` 加到目標類上，自檢用 `isAssignableFrom` 檢查。
@@ -77,8 +89,9 @@ ExternalStorageFacade$ItemHandlerMEFacade.insertExternal      (appeng)
 3. `自檢 2/2：巨型輸入總線 handler 覆寫 insert(...) = true/false（變體說明）`
    —— 回報這份 GTOCore 屬於哪個 bug 變體，順便確認 GTOCore 的類真的載得到。
 
-之後第一次認出巨型總線時會印 `認出巨型輸入總線（...）`，真的推料進去時再印
-`導回巨型輸入總線 insertItem：<物品> 請求 N 實收 M`（只印前 5 次）。
+之後第一次認出時會印 `認出巨型輸入總線：N 個子 handler，其中 K 個是巨型總線`，
+真的推料進去時再印 `導回巨型輸入總線 insertItem：<物品> 請求 N 實收 M（本批已用倉遮罩 ...）`（只印前 5 次）。
+遮罩就是分倉狀態：同批第二份相同材料會看到遮罩非 0，代表前一個倉被跳過了。
 
 > 測試前把那個巨型輸入總線**敲掉重放**（或重載世界），先把已經堵死的幽靈槽清乾淨，
 > 否則修好了也會被舊狀態擋住。

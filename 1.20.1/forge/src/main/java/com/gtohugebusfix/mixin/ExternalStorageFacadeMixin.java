@@ -3,8 +3,6 @@ package com.gtohugebusfix.mixin;
 import com.gtohugebusfix.HugeBusFix;
 import com.gtohugebusfix.HugeBusFixAeApplied;
 
-import net.minecraftforge.items.IItemHandler;
-
 import appeng.api.config.Actionable;
 import appeng.api.stacks.AEItemKey;
 import appeng.api.stacks.AEKey;
@@ -41,7 +39,7 @@ public abstract class ExternalStorageFacadeMixin implements HugeBusFixAeApplied 
     private int gtohugebusfix$mode;
 
     @Unique
-    private IItemHandler gtohugebusfix$target;
+    private HugeBusFix.Route gtohugebusfix$route;
 
     @Redirect(
             method = "insert(Lappeng/api/stacks/AEKey;JLappeng/api/config/Actionable;Lappeng/api/networking/security/IActionSource;)J",
@@ -50,11 +48,11 @@ public abstract class ExternalStorageFacadeMixin implements HugeBusFixAeApplied 
             remap = false)
     private int gtohugebusfix$insertExternal(ExternalStorageFacade self, AEKey what, int amount, Actionable mode) {
         if (gtohugebusfix$mode == 0) {
-            gtohugebusfix$target = HugeBusFix.findHugeBusHandler(self);
-            gtohugebusfix$mode = gtohugebusfix$target != null ? 1 : 2;
+            gtohugebusfix$route = HugeBusFix.findRoute(self);
+            gtohugebusfix$mode = gtohugebusfix$route != null ? 1 : 2;
         }
         if (gtohugebusfix$mode == 1 && amount > 0 && what instanceof AEItemKey key) {
-            return HugeBusFix.insertViaItemHandler(gtohugebusfix$target, key, amount, mode == Actionable.SIMULATE);
+            return HugeBusFix.insert(gtohugebusfix$route, key, amount, mode == Actionable.SIMULATE);
         }
         // 原路放行。被 @Redirect 換掉的是 insert(...) 裡的那個呼叫點，這裡是新的呼叫點，不會遞迴。
         // （insert 裡是 aload_0 → self 就是 this，語意等價。）
