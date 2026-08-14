@@ -120,23 +120,40 @@ Single Player / 单人游戏
 ## Suggested Resolution / 建议解决方案
 
 ```
-1. 让 HugeCustomItemStackHandler 覆写 insert(int slot, ItemStack stack, int amount, boolean simulate)，
-   并在空仓分支把 amount 同步写回 stack —— 数量是由 amount 参数传入的，
-   传进来的 ItemStack（AEItemKey.getReadOnlyStack()）数量恒为 1：
+一句话：巨型输入总线没有接管 AE2 走的 insert(...) 路径，物品落进基类那个既不读取也不存档的
+stacks[] 数组；另外它容量无上限，导致配方里两格相同材料会被同一个总线一并吃下。
 
-       this.stack = stack.copy();
-       this.count = amount;
-       this.stack.setCount(MathUtil.saturatedCast(this.count));   // 主线目前缺这一行
+## 问题 1：物品被吞掉
 
-   顺带把 extract 的变量遮蔽改成 this.count、extractItem 的 simulate 分支返回 copy()。
+让 HugeCustomItemStackHandler 覆写这个方法（0.5.6-beta 完全没覆写；主线覆写了但漏一行）：
 
-2. 分仓：**不建议给巨型输入总线加容量上限** —— 它容量高正是为了让装配线能连续／并行跑多批，
-   限制容量会破坏这个设计意图。建议改在「推送分配」这一层做：同一次样板推送内，
-   一个巨型总线只接收一格 sparse 材料，第二格相同材料落到下一个总线。
+    insert(int slot, ItemStack stack, int amount, boolean simulate)
 
-   有向超立方体发生器的 pushPattern 本来就是 sparseInputs[i] → targets[i] 的精确映射，
-   在那一层最容易做对；经多方块合并 handler（ItemHandlerList）推送时同样需要这个分配规则，
-   否则容量无上限的总线会把两格材料一并吃下。
+关键点：数量是由 amount 参数传入的，而传进来的 ItemStack 是 AEItemKey.getReadOnlyStack()，
+数量恒为 1，所以必须把 amount 同步写回 stack：
+
+    this.stack = stack.copy();
+    this.count = amount;
+    this.stack.setCount(MathUtil.saturatedCast(this.count));   // 主线目前缺这一行
+
+同一个类里另外两处同类问题：
+
+  a) extract(int, int, boolean)：局部变量 count 遮蔽了字段，
+     stack.setCount(...) 写回的是扣除前的旧值，应改用 this.count。
+  b) extractItem(int, int, boolean)：simulate 分支直接返回内部活体 stack，应返回 copy()。
+
+## 问题 2：同种材料不分仓
+
+不建议给巨型输入总线加容量上限 —— 它容量高正是为了让装配线能连续／并行跑多批，
+限制容量会破坏这个设计意图。
+
+建议改在「推送分配」这一层做：同一次样板推送内，一个巨型总线只接收一格 sparse 材料，
+第二格相同材料落到下一个总线。
+
+  a) 有向超立方体发生器的 pushPattern 本来就是 sparseInputs[i] → targets[i] 的精确映射，
+     在那一层最容易做对。
+  b) 经多方块合并 handler（ItemHandlerList）推送时同样需要这个规则，
+     否则容量无上限的总线会把两格材料一并吃下。
 ```
 
 ---
