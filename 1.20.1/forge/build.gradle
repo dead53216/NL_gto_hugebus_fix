@@ -52,12 +52,8 @@ tasks.named('processResources', ProcessResources).configure {
 
 dependencies {
     // 編譯需 AE2（AEItemKey / Actionable，insertExternal 的簽章型別）；執行期由整合包提供。
+    // 唯一的 mixin 掛點都在 appeng.*（gtceu／gtocore 側掛不上，見 CLAUDE.md）。
     modImplementation("appeng:appliedenergistics2-forge-1.20.1:15.267.4")
-    // mixin 目標所在。程式碼不呼叫任何 gtceu 型別（一律轉型成 Forge IItemHandler），但 Mixin AP
-    // 即使用 targets 字串也要求目標類在 compile classpath，否則 "Mixin target ... could not be found"。
-    // transitive=false：只要那一個類，不要把 ldlib/architectury 整串拖進來。
-    // 版本對齊整合包內 jarJar 的 gtceu（gtocore 0.5.6-beta 帶 26.7.3）。
-    modCompileOnly("com.gregtechceu.gtceu:gtceu-1.20.1-forge-1.20.1:26.7.3") { transitive = false }
     // Mixin 註解處理器：產生 refmap 與 reobf 所需的 mappings tsrg。
     annotationProcessor 'org.spongepowered:mixin:0.8.7:processor'
 }

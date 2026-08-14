@@ -1,12 +1,11 @@
 package com.gtohugebusfix;
 
 /**
- * 對照組標記介面，加在 AE2 的 {@code ExternalStorageFacade} 上（純探針，不改任何行為）。
+ * 空標記介面。mixin 會把它加到 AE2 的 {@code ExternalStorageFacade} 上，
+ * 自檢就能用 {@code isAssignableFrom} <b>直接斷定 mixin 到底有沒有套用</b>——
+ * 不必靠「有沒有印出攔截記錄」這種會被「剛好沒觸發」混淆的間接證據。
  *
- * <p>用途：把「mixin 掛不上」的兩種可能一次分開——
- * <ul>
- *   <li>AE2 ✓ 而 gtceu ✗ → 問題是 gtceu／GTO 那邊特有（類被保護或載入時機太早），修法要搬到 AE2 層。</li>
- *   <li>兩個都 ✗ → 是本 mod 的 mixin 設定本身有問題（寫法／refmap／建置）。</li>
- * </ul>
+ * <p>這招在 1.0.2 立過大功：同一份 jar 裡，掛 AE2 的探針回報 {@code true}、
+ * 掛 gtceu 的回報沒套用，一次就把「本 mod 設定有問題」和「GTO 那側掛不上」分開。
  */
 public interface HugeBusFixAeApplied {}

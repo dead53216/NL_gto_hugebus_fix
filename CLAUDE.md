@@ -9,15 +9,20 @@ CLAUDE.md 只放指引；實作細節寫在 `README.md`／程式碼。
 - 僅 `1.20.1/forge` 單平台（GTO 整合包專用），**不抽 common**；建置用 ModDevGradle legacyforge（非 ForgeGradle）。
 - modid `gto_hugebus_fix`、package `com.gtohugebusfix`、log 前綴 `[hugebusfix]`。
   簡稱用 `hugebus`（`gto` 已被 `NL_gto_craft_fix` 佔用，非唯一前綴）。
-- mixin **只准**掛 `com.gregtechceu.gtceu.*` 與 `appeng.*`；**禁止**掛 `com.gtocore.*` / `com.gtolib.*`。
-  gtocore jar 有簽章（`META-INF/GTOKEY.SF`）且 `com/gtocore/mixin` 標 `Sealed: true`，
-  同工作區 `NL_gto_craft_fix` 已兩度實證掛上去會**無聲失效**（jar 內有類、config 正常載入、零錯誤，但注入沒套用）。
-  gtceu 是 gtocore 內 jarJar 的巢狀 jar，**未簽章未 sealed**，可正常掛。
-- 依賴：AE2（`insertExternal` 簽章需要 `AEItemKey` / `Actionable`）＋ gtceu `modCompileOnly`。
-  **Mixin AP 即使用 `targets` 字串也要求目標類在 compile classpath**，少了就
-  `error: Mixin target ... could not be found`（實證）。gtceu 加 `transitive = false`，
-  否則會把 ldlib/architectury 整串拖進來；版本對齊整合包內 jarJar 的那份（0.5.6-beta → 26.7.3）。
-  程式碼本身不呼叫任何 gtceu 型別，一律轉型成 Forge `IItemHandler`，所以 gtceu 只需編譯期存在。
+- **mixin 只准掛 `appeng.*`。** `com.gtocore.*`、`com.gtolib.*`、**`com.gregtechceu.gtceu.*` 全部掛不上。**
+  gtceu 的部分是本 mod 1.0.0～1.0.2 三次實證：掛
+  `com.gregtechceu.gtceu.api.transfer.item.CustomItemStackHandler`，
+  `targets` 字串與 `value = X.class` 兩種寫法都試過，遊戲內標記介面自檢一律回報**沒套用**，
+  且全程零錯誤零警告（連 `@Mixin target ... was not found` 都沒有）。
+  1.0.2 在**同一份 jar** 內放了掛 `appeng.me.storage.ExternalStorageFacade` 的對照組探針，
+  回報 `true` → 排除「本 mod mixin 設定有問題」，確定是 GTO 那側整包護住了。
+  （gtocore jar 有簽章 `META-INF/GTOKEY.SF`；gtceu 雖是未簽章的 jarJar 巢狀 jar 但同樣掛不上，
+  推測與 `gtonativelib` 註冊的 `gto_native` ITransformationService 有關。）
+- 依賴只需 AE2。**Mixin AP 即使用 `targets` 字串也要求目標類在 compile classpath**，
+  少了就 `error: Mixin target ... could not be found`（實證）——但既然 gtceu 已不能當掛點，
+  就不必再列 gtceu 依賴；碰 GTOCore／gtceu 的地方一律走反射＋類名字串。
+- **`@Mixin` 用 `value = X.class` 類別字面量**（Mixin AP 會警告 `is public and should be specified in value`）。
+  註：1.0.2 實測顯示，掛不上 gtceu 與寫法無關，兩種寫法都不行。
 - **`@Mixin` 一律用 `value = X.class` 類別字面量，禁止用 `targets = "字串"`。**
   1.0.0／1.0.1 用字串寫法，遊戲內自檢確認 mixin **完全沒套用**，且全程零錯誤零警告——
   只有 Mixin AP 出過一句 `Mixin target ... is public and should be specified in value`。

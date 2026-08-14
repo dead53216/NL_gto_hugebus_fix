@@ -38,13 +38,28 @@ ExternalStorageFacade$ItemHandlerMEFacade.insertExternal      (appeng)
 
 以上結論由反編譯實際 jar 驗證（gtocore 0.5.6-beta、jarJar 的 gtceu 26.7.3、AE2 15.267.4），非推測。
 
+而且會**二段惡化**：基底 `insert` 的上限是 `min(getSlotLimit(0)=Integer.MAX_VALUE, maxStackSize=64)`，
+幽靈槽被填到 64 之後一律回 0 → AE2 認為「沒空間」而**完全停止推料**。那個陣列不存檔，
+所以重載世界會清空，於是「再吃掉 64 個 → 再堵死」循環。**先吃掉、後不發送，是同一個 bug 的兩段。**
+
 ## 修法
 
-攔截 `CustomItemStackHandler.insertExternal`，**只在對象是巨型總線 handler 時**，改用它自己正確的
-`insertItem`（數量帶在 ItemStack 上，照 AE2 `ItemHandlerFacade.insertExternal` 的逐槽語意），
-完全繞開兩版的 `insert`。其他任何 handler 一律原樣放行。
+在 AE2 的 `ExternalStorageFacade` 用 `@Redirect` 換掉 `insert(...)` 內呼叫 `insertExternal` 的那一下：
+**只在底下是巨型總線時**改用標準 `IItemHandler.insertItem` 逐槽插入（巨型總線對這條有正確覆寫），
+完全繞開兩版的 `insert`。其他容器一律原路放行 → 新舊 GTOCore 都吃得到。
 
-掛 gtceu 而非 gtocore 的理由見 `CLAUDE.md`（gtocore 是簽章 jar，掛上去會無聲失效）。
+- 用 `@Redirect` 而非 `@Inject(HEAD)+cancel`：後者會跳過 `insert` 尾端的 `changeListener.run()`，
+  AE2 靠它通知網路內容變動。
+- 判定結果用 `@Unique` 欄位**快取在 facade 實例上**（`insert` 是熱路徑，反射只做一次）。
+- 也認得 `ItemHandlerList`（多方塊把多個 part 併起來的情況）：整包導回，
+  `ItemHandlerList.insertItem` 會自己路由到正確的子 handler。
+
+### 為什麼掛 AE2 而不是 gtceu／gtocore
+
+1.0.0～1.0.2 三次實證：掛 gtceu 的 `CustomItemStackHandler`，`targets` 字串與 `value = X.class`
+兩種寫法都試過，遊戲內自檢一律回報**沒套用**，且全程零錯誤零警告。1.0.2 在同一份 jar 內放了
+掛 `appeng.me.storage.ExternalStorageFacade` 的對照組探針，回報 `true` → 排除本 mod 設定問題，
+確定是 GTO 那側（gtocore／gtolib／gtceu）整包護住了。詳見 `CLAUDE.md`。
 
 ## 驗證是否生效
 
@@ -54,15 +69,19 @@ ExternalStorageFacade$ItemHandlerMEFacade.insertExternal      (appeng)
 
 `logs/latest.log` 搜 `[hugebusfix]`，**進世界後**應該有三行：
 
-1. `已載入 v1.0.1：...` —— mod 進來了。
-2. `自檢 1/2：mixin 已套用到 ... ✓ 修復生效中。`
+1. `已載入 v1.0.3：...` —— mod 進來了。
+2. `自檢 1/2：mixin 已套用到 appeng.me.storage.ExternalStorageFacade ✓ 修復生效中。`
    —— **直接斷定**，不靠「有沒有攔截記錄」這種會被「剛好沒觸發」混淆的間接證據：
-   mixin 會把空標記介面 `HugeBusFixApplied` 加到目標類上，自檢用 `isAssignableFrom` 檢查。
+   mixin 會把空標記介面 `HugeBusFixAeApplied` 加到目標類上，自檢用 `isAssignableFrom` 檢查。
    印 `✗` 就是沒套用，別再往下判斷。
 3. `自檢 2/2：巨型輸入總線 handler 覆寫 insert(...) = true/false（變體說明）`
    —— 回報這份 GTOCore 屬於哪個 bug 變體，順便確認 GTOCore 的類真的載得到。
 
-之後真的有 AE2 推料進巨型總線時，會再印 `導回巨型輸入總線 insertItem：<物品> 請求 N 實收 M`（只印前 5 次）。
+之後第一次認出巨型總線時會印 `認出巨型輸入總線（...）`，真的推料進去時再印
+`導回巨型輸入總線 insertItem：<物品> 請求 N 實收 M`（只印前 5 次）。
+
+> 測試前把那個巨型輸入總線**敲掉重放**（或重載世界），先把已經堵死的幽靈槽清乾淨，
+> 否則修好了也會被舊狀態擋住。
 
 mixin config 是 `required: true` + `defaultRequire: 1`，掛不上會當場崩並指出原因，不會靜靜地沒作用。
 
