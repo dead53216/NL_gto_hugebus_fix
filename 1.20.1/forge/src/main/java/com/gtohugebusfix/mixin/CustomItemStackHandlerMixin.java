@@ -8,19 +8,24 @@ import net.minecraftforge.items.IItemHandler;
 import appeng.api.config.Actionable;
 import appeng.api.stacks.AEItemKey;
 
+import com.gregtechceu.gtceu.api.transfer.item.CustomItemStackHandler;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * 掛 <b>gtceu</b>（未簽章、未 sealed 的 jarJar 巢狀 jar），刻意不掛 {@code com.gtocore.*}——
- * 那邊是簽章 jar，同工作區的 NL_gto_craft_fix 已兩度實證 mixin 會無聲失效。
+ * 掛 <b>gtceu</b>（gtocore 內 jarJar 的巢狀 jar，未簽章未 sealed）。
  *
  * <p>{@code insertExternal} 是 AE2 進 GT handler 的<b>唯一</b>入口，且巨型輸入總線在新舊版
  * GTOCore 都沒有覆寫它 → 掛在這裡兩個版本都吃得到。細節見 {@link HugeBusFix}。
+ *
+ * <p><b>務必用 {@code value = X.class} 類別字面量，不要用 {@code targets = "字串"}。</b>
+ * 1.0.0/1.0.1 用字串寫法時，遊戲內自檢確認 mixin <b>完全沒套用</b>，
+ * 而且全程零錯誤零警告（Mixin AP 只出過一句 "is public and should be specified in value"）。
+ * 同工作區能正常運作的 NL_gto_craft_fix 兩個 mixin 都是類別字面量寫法。
  */
-@Mixin(targets = "com.gregtechceu.gtceu.api.transfer.item.CustomItemStackHandler", remap = false)
+@Mixin(value = CustomItemStackHandler.class, remap = false)
 public abstract class CustomItemStackHandlerMixin implements HugeBusFixApplied {
     // implements 會把空標記介面加到目標類上，供 HugeBusFix.selfCheck() 斷定 mixin 是否真的套用。
 

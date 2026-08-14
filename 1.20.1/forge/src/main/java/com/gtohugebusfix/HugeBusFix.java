@@ -45,6 +45,9 @@ public final class HugeBusFix {
     /** mixin 掛點所在類別。 */
     private static final String GTCEU_HANDLER = "com.gregtechceu.gtceu.api.transfer.item.CustomItemStackHandler";
 
+    /** 對照組探針掛點（AE2 側，純標記不改行為）。 */
+    private static final String AE2_FACADE = "appeng.me.storage.ExternalStorageFacade";
+
     /** 目標 handler 類別全名。用字串比對，不需要 gtocore 進 classpath。 */
     private static final String HUGE_BUS_HANDLER =
             "com.gtocore.common.machine.multiblock.part.HugeBusPartMachine$HugeCustomItemStackHandler";
@@ -66,7 +69,7 @@ public final class HugeBusFix {
     private HugeBusFix() {}
 
     public static void logLoaded() {
-        report("[hugebusfix] 已載入 v1.0.1：修 AE2／超立方推料進巨型輸入總線被吃掉。進世界時會印自檢結果。");
+        report("[hugebusfix] 已載入 v1.0.2：修 AE2／超立方推料進巨型輸入總線被吃掉。進世界時會印自檢結果。");
     }
 
     /**
@@ -85,6 +88,14 @@ public final class HugeBusFix {
             }
         } catch (Throwable t) {
             report("[hugebusfix] 自檢 1/2：載入不到 {}（{}）——gtceu 版本或路徑不符？", GTCEU_HANDLER, t.toString());
+        }
+
+        try {
+            Class<?> cls = Class.forName(AE2_FACADE, false, cl);
+            report("[hugebusfix] 自檢 1b/2：對照組——mixin 套用到 AE2 {} = {}（此項 ✓ 而上一項 ✗ ⇒ 問題在 gtceu／GTO 側）。",
+                    AE2_FACADE, HugeBusFixAeApplied.class.isAssignableFrom(cls));
+        } catch (Throwable t) {
+            report("[hugebusfix] 自檢 1b/2：載入不到 {}（{}）。", AE2_FACADE, t.toString());
         }
 
         try {

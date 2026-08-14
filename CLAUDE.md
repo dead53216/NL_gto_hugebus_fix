@@ -18,7 +18,14 @@ CLAUDE.md 只放指引；實作細節寫在 `README.md`／程式碼。
   `error: Mixin target ... could not be found`（實證）。gtceu 加 `transitive = false`，
   否則會把 ldlib/architectury 整串拖進來；版本對齊整合包內 jarJar 的那份（0.5.6-beta → 26.7.3）。
   程式碼本身不呼叫任何 gtceu 型別，一律轉型成 Forge `IItemHandler`，所以 gtceu 只需編譯期存在。
+- **`@Mixin` 一律用 `value = X.class` 類別字面量，禁止用 `targets = "字串"`。**
+  1.0.0／1.0.1 用字串寫法，遊戲內自檢確認 mixin **完全沒套用**，且全程零錯誤零警告——
+  只有 Mixin AP 出過一句 `Mixin target ... is public and should be specified in value`。
+  能正常運作的 `NL_gto_craft_fix` 兩個 mixin 都是類別字面量。
+  （工作區裡「掛 gtocore 會無聲失效」的舊結論，很可能也是同一個字串寫法造成的誤判。）
 - mixin config 保持 `required: true` + `defaultRequire: 1`：掛不上時要**當場崩**，不要重演無聲失效。
+  但注意：**目標類找不到只會 WARN 然後靜靜跳過**，`defaultRequire` 只管「已套用但注入點沒命中」，
+  所以它擋不住上面那種失效——一定要留標記介面自檢。
 - **診斷訊息一律用 ERROR 級別**。實證：GTO 整合包會吞掉 mod 構造子階段的 INFO——
   `NL_gto_craft_fix` 的 `[craftfix] 已載入` 在 `latest.log`／`debug.log` 都查無此行，
   而 `NL_wireless_bind_hud` 用 ERROR 全程可見。用 INFO 診斷會誤判成「mixin 沒生效」。
