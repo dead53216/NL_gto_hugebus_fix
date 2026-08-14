@@ -48,12 +48,21 @@ ExternalStorageFacade$ItemHandlerMEFacade.insertExternal      (appeng)
 
 ## 驗證是否生效
 
-`logs/latest.log` 搜 `[hugebusfix]`：
+**所有診斷訊息一律用 ERROR 級別印。** GTO 整合包的 log 設定會吞掉 mod 構造子階段的 INFO——
+同工作區 `NL_gto_craft_fix` 的 `[craftfix] 已載入` 就從沒出現在 `latest.log`／`debug.log` 裡，
+而 `NL_wireless_bind_hud` 用 ERROR 全程可見。看不到的診斷訊息等於沒有。
 
-1. `已載入：...` —— mod 進來了。
-2. `mixin 已生效（CustomItemStackHandler.insertExternal 已攔截）。` —— 第一次有 AE2 插入任何 GT handler 時印，
-   證明 mixin 真的套用到 gtceu。**沒有這行＝ mixin 沒生效**，不要繼續往下判斷。
-3. `導回巨型輸入總線 insertItem：<物品> 請求 N 實收 M` —— 只印前 5 次，證明修正路徑真的接管了巨型總線。
+`logs/latest.log` 搜 `[hugebusfix]`，**進世界後**應該有三行：
+
+1. `已載入 v1.0.1：...` —— mod 進來了。
+2. `自檢 1/2：mixin 已套用到 ... ✓ 修復生效中。`
+   —— **直接斷定**，不靠「有沒有攔截記錄」這種會被「剛好沒觸發」混淆的間接證據：
+   mixin 會把空標記介面 `HugeBusFixApplied` 加到目標類上，自檢用 `isAssignableFrom` 檢查。
+   印 `✗` 就是沒套用，別再往下判斷。
+3. `自檢 2/2：巨型輸入總線 handler 覆寫 insert(...) = true/false（變體說明）`
+   —— 回報這份 GTOCore 屬於哪個 bug 變體，順便確認 GTOCore 的類真的載得到。
+
+之後真的有 AE2 推料進巨型總線時，會再印 `導回巨型輸入總線 insertItem：<物品> 請求 N 實收 M`（只印前 5 次）。
 
 mixin config 是 `required: true` + `defaultRequire: 1`，掛不上會當場崩並指出原因，不會靜靜地沒作用。
 

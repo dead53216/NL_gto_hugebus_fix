@@ -19,6 +19,14 @@ CLAUDE.md 只放指引；實作細節寫在 `README.md`／程式碼。
   否則會把 ldlib/architectury 整串拖進來；版本對齊整合包內 jarJar 的那份（0.5.6-beta → 26.7.3）。
   程式碼本身不呼叫任何 gtceu 型別，一律轉型成 Forge `IItemHandler`，所以 gtceu 只需編譯期存在。
 - mixin config 保持 `required: true` + `defaultRequire: 1`：掛不上時要**當場崩**，不要重演無聲失效。
+- **診斷訊息一律用 ERROR 級別**。實證：GTO 整合包會吞掉 mod 構造子階段的 INFO——
+  `NL_gto_craft_fix` 的 `[craftfix] 已載入` 在 `latest.log`／`debug.log` 都查無此行，
+  而 `NL_wireless_bind_hud` 用 ERROR 全程可見。用 INFO 診斷會誤判成「mixin 沒生效」。
+- 「mixin 有沒有套用」**只認標記介面**（`HugeBusFixApplied` 由 mixin `implements` 加到目標類，
+  `selfCheck()` 用 `isAssignableFrom` 判定），不要靠「有沒有印出攔截記錄」——
+  後者會被「這段時間剛好沒有 AE2 插入」混淆，已浪費過一輪。
+- 建置與安裝：更新後把 jar 直接放進 `E:\instances\GregTech.Odyssey-0.5.6-beta\minecraft\mods\`，
+  **並刪掉舊版本 jar**（同 modid 兩份會崩）。
 - 修法只碰 AE2 插入路徑（`insertExternal`）。**已知未修**：`HugeCustomItemStackHandler.extract()`
   把數量寫回 `stack` 時用到被遮蔽的區域變數（扣除前的舊值），部分取出後 `getStackInSlot(0)` 會虛報。
   那條要修得掛 gtocore，已封 → 只能提 PR 給上游。

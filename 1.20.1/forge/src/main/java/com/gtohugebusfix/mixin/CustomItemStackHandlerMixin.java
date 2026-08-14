@@ -1,6 +1,7 @@
 package com.gtohugebusfix.mixin;
 
 import com.gtohugebusfix.HugeBusFix;
+import com.gtohugebusfix.HugeBusFixApplied;
 
 import net.minecraftforge.items.IItemHandler;
 
@@ -20,13 +21,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * GTOCore 都沒有覆寫它 → 掛在這裡兩個版本都吃得到。細節見 {@link HugeBusFix}。
  */
 @Mixin(targets = "com.gregtechceu.gtceu.api.transfer.item.CustomItemStackHandler", remap = false)
-public abstract class CustomItemStackHandlerMixin {
+public abstract class CustomItemStackHandlerMixin implements HugeBusFixApplied {
+    // implements 會把空標記介面加到目標類上，供 HugeBusFix.selfCheck() 斷定 mixin 是否真的套用。
 
     @Inject(method = "insertExternal(Lappeng/api/stacks/AEItemKey;ILappeng/api/config/Actionable;)I",
             at = @At("HEAD"), cancellable = true, remap = false)
     private void gtohugebusfix$rerouteHugeBus(AEItemKey key, int amount, Actionable mode,
                                               CallbackInfoReturnable<Integer> cir) {
-        HugeBusFix.noteAlive();
+        // 這是熱路徑（每次 AE2 推料進任何 GT handler 都會過），保持極輕：
+        // 只做一次類名比對，其餘一律原樣放行。是否套用改由 selfCheck() 的標記介面判定。
         if (amount <= 0 || !HugeBusFix.isHugeBusHandler(this)) {
             return;
         }

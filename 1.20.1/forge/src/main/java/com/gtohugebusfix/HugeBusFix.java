@@ -8,6 +8,7 @@ import appeng.api.stacks.AEItemKey;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -21,13 +22,14 @@ import java.util.concurrent.atomic.AtomicLong;
  * ExternalStorageFacade$ItemHandlerMEFacade.insertExternal
  *   → NotifiableItemStackHandler.insertExternal
  *     → CustomItemStackHandler.insertExternal        // 迴圈呼叫虛擬方法 insert(i, key.getReadOnlyStack(), amount, sim)
- *       → CustomItemStackHandler.insert             // ← 巨型總線 0.5.6-beta 沒覆寫這個
+ *       → CustomItemStackHandler.insert
  * </pre>
  *
- * 基底 {@code insert} 把物品寫進 {@code CustomItemStackHandler.stacks[]} 陣列——那個陣列巨型總線
- * <b>從來不讀、不顯示、也不寫進存檔</b>（{@code writeData} 只序列化 stack+count）。AE2 卻收到
- * 「已插入」的回報並把料從網路扣掉 → <b>物品憑空消失</b>。用管道／傳送帶塞會走 {@code insertItem}
- * （有正確覆寫），所以只有經過超立方／樣板供應器等 AE2 路徑才中。
+ * 0.5.6-beta 的巨型總線<b>沒有覆寫 {@code insert}</b>，於是落到基底實作，物品被寫進
+ * {@code CustomItemStackHandler.stacks[]}——那個陣列巨型總線<b>從來不讀、不顯示、也不寫進存檔</b>
+ * （{@code writeData} 只序列化 stack+count）。AE2 卻收到「已插入」的回報並把料從網路扣掉
+ * → <b>物品憑空消失</b>。用管道／傳送帶塞會走 {@code insertItem}（有正確覆寫），所以只有
+ * 經過超立方／樣板供應器等 AE2 路徑才中。
  *
  * <p>新版 GTOCore 補了 {@code insert} 覆寫，但空倉分支只寫 {@code this.count = amount}，沒把數量同步回
  * {@code this.stack}——而傳進來的 {@code AEItemKey.getReadOnlyStack()} 數量恆為 1，於是變成
@@ -40,29 +42,65 @@ public final class HugeBusFix {
 
     private static final Logger LOG = LogManager.getLogger("gtohugebusfix");
 
+    /** mixin 掛點所在類別。 */
+    private static final String GTCEU_HANDLER = "com.gregtechceu.gtceu.api.transfer.item.CustomItemStackHandler";
+
     /** 目標 handler 類別全名。用字串比對，不需要 gtocore 進 classpath。 */
     private static final String HUGE_BUS_HANDLER =
             "com.gtocore.common.machine.multiblock.part.HugeBusPartMachine$HugeCustomItemStackHandler";
 
-    /** 前 N 次修正印詳細記錄，方便在 latest.log 確認修復真的生效。 */
+    /** 前 N 次修正印詳細記錄。 */
     private static final int VERBOSE_LIMIT = 5;
 
     private static final AtomicLong FIXED = new AtomicLong();
 
-    /** 掛點存活旗標。故意用普通 volatile boolean 而非計數器——insertExternal 是熱路徑。 */
-    private static volatile boolean alive;
+    /**
+     * 一律用 ERROR 級別。GTO 整合包的 log 設定會吞掉 mod 構造子階段的 INFO——同工作區
+     * NL_gto_craft_fix 的 {@code [craftfix] 已載入} 就從沒出現在 latest.log / debug.log 裡，
+     * 而 NL_wireless_bind_hud 用 ERROR 全程可見。診斷訊息看不到等於沒有。
+     */
+    private static void report(String fmt, Object... args) {
+        LOG.error(fmt, args);
+    }
 
     private HugeBusFix() {}
 
     public static void logLoaded() {
-        LOG.info("[hugebusfix] 已載入：修 AE2／超立方推料進巨型輸入總線被吃掉。等待第一次 insertExternal 以確認 mixin 生效。");
+        report("[hugebusfix] 已載入 v1.0.1：修 AE2／超立方推料進巨型輸入總線被吃掉。進世界時會印自檢結果。");
     }
 
-    /** 掛點被呼叫過就印一次，證明 mixin 真的套用到 gtceu（GTO 環境有過 mixin 無聲失效的前例）。 */
-    public static void noteAlive() {
-        if (!alive) {
-            alive = true;
-            LOG.info("[hugebusfix] mixin 已生效（CustomItemStackHandler.insertExternal 已攔截）。");
+    /**
+     * 進世界時跑。<b>直接斷定 mixin 有沒有套用</b>（不靠攔截記錄這種間接證據），
+     * 順便回報這份 GTOCore 屬於哪個 bug 變體。
+     */
+    public static void selfCheck() {
+        ClassLoader cl = HugeBusFix.class.getClassLoader();
+
+        try {
+            Class<?> cls = Class.forName(GTCEU_HANDLER, false, cl);
+            if (HugeBusFixApplied.class.isAssignableFrom(cls)) {
+                report("[hugebusfix] 自檢 1/2：mixin 已套用到 {} ✓ 修復生效中。", GTCEU_HANDLER);
+            } else {
+                report("[hugebusfix] 自檢 1/2：mixin 沒有套用到 {} ✗ 修復不會生效，請回報這行。", GTCEU_HANDLER);
+            }
+        } catch (Throwable t) {
+            report("[hugebusfix] 自檢 1/2：載入不到 {}（{}）——gtceu 版本或路徑不符？", GTCEU_HANDLER, t.toString());
+        }
+
+        try {
+            Class<?> cls = Class.forName(HUGE_BUS_HANDLER, false, cl);
+            boolean overridesInsert = false;
+            for (Method m : cls.getDeclaredMethods()) {
+                if ("insert".equals(m.getName()) && m.getParameterCount() == 4) {
+                    overridesInsert = true;
+                    break;
+                }
+            }
+            report("[hugebusfix] 自檢 2/2：巨型輸入總線 handler 覆寫 insert(int,ItemStack,int,boolean) = {}（{}）。",
+                    overridesInsert,
+                    overridesInsert ? "新版變體：count 與 stack 數量不同步" : "0.5.6-beta 變體：整批寫進基底幽靈陣列");
+        } catch (Throwable t) {
+            report("[hugebusfix] 自檢 2/2：載入不到巨型輸入總線 handler（{}）——GTOCore 版本不符？", t.toString());
         }
     }
 
@@ -84,7 +122,7 @@ public final class HugeBusFix {
         if (!simulate) {
             long n = FIXED.incrementAndGet();
             if (n <= VERBOSE_LIMIT) {
-                LOG.info("[hugebusfix] 導回巨型輸入總線 insertItem：{} 請求 {} 實收 {}（第 {} 次；只印前 {} 次）",
+                report("[hugebusfix] 導回巨型輸入總線 insertItem：{} 請求 {} 實收 {}（第 {} 次；只印前 {} 次）",
                         key.getId(), amount, inserted, n, VERBOSE_LIMIT);
             }
         }
