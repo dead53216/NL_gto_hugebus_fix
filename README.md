@@ -108,6 +108,10 @@ mixin config 是 `required: true` + `defaultRequire: 1`，掛不上會當場崩�
 `HugeCustomItemStackHandler.extract()` 把數量寫回 `stack` 時用到被遮蔽的區域變數（扣除前的舊值），
 部分取出後 `getStackInSlot(0)` 會虛報數量。這條在 gtocore 自己的類裡，掛不上 mixin → 只能提 PR 給上游。
 
+## 上游回報
+
+給 GTO 整合包 repo 的 issue 草稿見 [ISSUE-upstream.md](ISSUE-upstream.md)（照 `1-report-bug.yml` 模板欄位擬，簡體中文）。
+
 ## 建置
 
 根目錄跑 `.\build-jar.bat`（需 JDK 21）。產物同時進 `dist\` 與 `..\_NL_mod\1.20.1\forge\`。
