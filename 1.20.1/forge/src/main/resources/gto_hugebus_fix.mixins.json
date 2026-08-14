@@ -1,0 +1,15 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.gtohugebusfix.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "gto_hugebus_fix.refmap.json",
+  "mixins": [
+    "CustomItemStackHandlerMixin"
+  ],
+  "client": [],
+  "server": [],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

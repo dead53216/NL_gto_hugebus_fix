@@ -1,0 +1,46 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+
+[[mods]]
+modId="gto_hugebus_fix"
+version="${mod_version}"
+displayName="GTO Huge Bus Fix (tesseract item void)"
+description='''
+修復：AE2／超立方體發生器把物品推進「巨型輸入總線」時物品被吃掉。巨型輸入總線自己用 stack+count 兩個欄位存料，卻沒接管 gtceu 走 AE2 的 insert 路徑，物品被寫進基底類別那個沒人讀、也不存檔的 stacks 陣列。本 mod 把 AE2 插入導回總線自己正確的 insertItem。
+'''
+
+[[dependencies.gto_hugebus_fix]]
+    modId="forge"
+    mandatory=true
+    versionRange="[47,)"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.gto_hugebus_fix]]
+    modId="minecraft"
+    mandatory=true
+    versionRange="[1.20.1,1.21)"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.gto_hugebus_fix]]
+    modId="ae2"
+    mandatory=true
+    versionRange="*"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.gto_hugebus_fix]]
+    modId="gtceu"
+    mandatory=true
+    versionRange="*"
+    ordering="AFTER"
+    side="BOTH"
+
+[[dependencies.gto_hugebus_fix]]
+    modId="gtocore"
+    mandatory=true
+    versionRange="*"
+    ordering="AFTER"
+    side="BOTH"
