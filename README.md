@@ -5,6 +5,29 @@
 - MC 1.20.1 / Forge，單平台，modid `gto_hugebus_fix`，log 前綴 `[hugebusfix]`。
 - 不改 GTOCore、不動 gtolib；單一 mixin 掛在 gtceu。
 
+> ## ⚠ 相容性警告：只適用 GTOCore 0.5.6-beta
+>
+> 本 mod 的修法是把 AE2 的插入導去 `IItemHandler.insertItem`。
+> **這條路只有在存料 handler 自己覆寫了 `insertItem` 時才正確。**
+>
+> | GTOCore | 覆寫 `insert` | 覆寫 `insertItem` | 本 mod |
+> |---|---|---|---|
+> | 0.5.6-beta | ✗ | **✓** | 修復有效 |
+> | 較新版（GTOCore-Main） | ✓ | **✗** | **⚠ 會吃掉物品，請勿使用** |
+>
+> 較新版的 `HugeCustomItemStackHandler` 沒有覆寫 `insertItem`，本 mod 的插入會落到
+> gtceu 基底 `CustomItemStackHandler.insertItem`。那裡有兩個致命性質：
+>
+> 1. `getStackLimit = min(getSlotLimit, stack.getMaxStackSize())` → 巨型總線被壓成 **64** 上限。
+> 2. 結尾的 `this.onContentsChanged(slot)` 是**虛擬呼叫**，較新版把它覆寫成
+>    `count = stacks[0].getCount()` → 權威數量被 `stacks[0]` 覆寫。
+>
+> 而較新版自己的 `insert()` 在空倉分支寫 `stacks[0] = stack.copy()`（數量恆為 1）、
+> `this.count = amount`。兩者一疊：只要本 mod 插入一次，`count` 就從 N 崩成 ≤64，
+> **差額直接消失**。這比不裝本 mod 還糟（不裝只會退回上游「少掉 N−1 個」）。
+>
+> **1.1.0 只加診斷、未修此問題**（見「已知未修」）。進世界時 `自檢 2/4` 會直接判定並警告。
+
 ## 現象
 
 裝配線（或任何多方塊）用 `巨型輸入總線` 當輸入，樣板供應器經 `超立方體發生器` 推料進去：
@@ -79,19 +102,43 @@ ExternalStorageFacade$ItemHandlerMEFacade.insertExternal      (appeng)
 同工作區 `NL_gto_craft_fix` 的 `[craftfix] 已載入` 就從沒出現在 `latest.log`／`debug.log` 裡，
 而 `NL_wireless_bind_hud` 用 ERROR 全程可見。看不到的診斷訊息等於沒有。
 
-`logs/latest.log` 搜 `[hugebusfix]`，**進世界後**應該有三行：
+`logs/latest.log` 搜 `[hugebusfix]`，**進世界後**應該有五行：
 
-1. `已載入 v1.0.4：...` —— mod 進來了。
-2. `自檢 1/2：mixin 已套用到 appeng.me.storage.ExternalStorageFacade ✓ 修復生效中。`
+1. `已載入 v1.1.0：...` —— mod 進來了。
+2. `自檢 1/4：mixin 已套用到 appeng.me.storage.ExternalStorageFacade ✓ 修復生效中。`
    —— **直接斷定**，不靠「有沒有攔截記錄」這種會被「剛好沒觸發」混淆的間接證據：
    mixin 會把空標記介面 `HugeBusFixAeApplied` 加到目標類上，自檢用 `isAssignableFrom` 檢查。
    印 `✗` 就是沒套用，別再往下判斷。
-3. `自檢 2/2：巨型輸入總線 handler 覆寫 insert(...) = true/false（變體說明）`
-   —— 回報這份 GTOCore 屬於哪個 bug 變體，順便確認 GTOCore 的類真的載得到。
+3. **`自檢 2/4：handler 覆寫 insert=?、insertItem=?`** —— **最關鍵的一行。**
+   `insertItem=true` 是 0.5.6-beta，修復有效；`insertItem=false` 是較新版，
+   本 mod 會吃掉物品並印出明確警告（見開頭的相容性警告）。
+4. `自檢 3/4：gtocore=…、gtceu=…、ae2=…、本 mod=v…` —— 環境版本，回報必附。
+5. `自檢 4/4：<handler> 覆寫方法=[…]` —— handler 實際覆寫的方法表，
+   變體判定的原始依據；GTOCore 改版時靠這行就能認出新形狀。
 
-之後第一次認出時會印 `認出巨型輸入總線：N 個子 handler，其中 K 個是巨型總線`，
-真的推料進去時再印 `導回巨型輸入總線 insertItem：<物品> 請求 N 實收 M（本批已用倉遮罩 ...）`（只印前 5 次）。
+之後每種**容器形狀**第一次遇到時印一行（同形狀只印一次）：認得就是
+`認出巨型輸入總線：N 個子 handler，其中 K 個是巨型總線…`，認不得則是
+`原樣放行：… 底下沒有本 mod 認得的巨型輸入總線…` 並附上實際的子 handler 類名。
+真的推料進去時再印 `導回巨型輸入總線 insertItem：<物品> 請求 N 實收 M（本批已用倉遮罩 …）`（只印前 5 次）。
 遮罩就是分倉狀態：同批第二份相同材料會看到遮罩非 0，代表前一個倉被跳過了。
+
+### 讀回驗證（1.1.0 起）
+
+`請求 N 實收 M` 的 `M` **完全取自 `insertItem` 的回傳值**，而本 mod 要修的 bug 類別正是
+「handler 回報成功但東西沒真的存進去」——等於拿嫌疑犯自己的證詞當證據。
+實測一份 log 裡 301 行「認出」加 5 行「請求 N 實收 N」全部正常，物品照樣消失。
+
+所以 1.1.0 在每次真實插入的前後，各讀一次總線的**權威數量**（存料 handler 的 `long count` 欄位，
+反射取得，兩個變體都有），跟 `insertItem` 宣稱收下的量逐個子 handler 對帳：
+
+- 對不上 → `⚠ 讀回驗證不符：… 宣稱收下 X，但該倉權威庫存 A → B（實際變化 C，差 D）`。
+  **差值為負就是物品被吃掉了。**（最多印 20 次）
+- `count` 與 `getStackInSlot(0)` 不一致 → `⚠ 倉內帳目脫同步：…`。
+  這是「下一次插入會爆掉」的前兆，因為基底 `insertItem` 結尾的 `onContentsChanged`
+  在較新版會做 `count = stacks[0].getCount()`。（最多印 20 次）
+
+純觀測，不改變任何插入行為。所有計數與限流**每次進世界歸零**（1.0.4 是整個 JVM 只印一輪，
+第二次進世界後完全靜音）。
 
 > 測試前把那個巨型輸入總線**敲掉重放**（或重載世界），先把已經堵死的幽靈槽清乾淨，
 > 否則修好了也會被舊狀態擋住。
@@ -105,8 +152,14 @@ mixin config 是 `required: true` + `defaultRequire: 1`，掛不上會當場崩�
 
 ## 已知未修
 
-`HugeCustomItemStackHandler.extract()` 把數量寫回 `stack` 時用到被遮蔽的區域變數（扣除前的舊值），
-部分取出後 `getStackInSlot(0)` 會虛報數量。這條在 gtocore 自己的類裡，掛不上 mixin → 只能提 PR 給上游。
+**1. 較新版 GTOCore 上本 mod 會吃掉物品。** 見開頭的相容性警告。1.1.0 只做到「偵測並警告」
+（`自檢 2/4`），沒有改插入行為。要修的話得依實際覆寫情況分支：較新版改走它正確覆寫的
+`insert(slot, stack, amount, simulate)`，並回寫 `stacks[0]` 修復脫同步；認不出的變體一律原樣放行。
+本機只有 0.5.6-beta 實例，該分支**無法遊戲內實測**，所以先不動。
+
+**2. `HugeCustomItemStackHandler.extract()` 虛報數量。** 把數量寫回 `stack` 時用到被遮蔽的區域變數
+（扣除前的舊值），部分取出後 `getStackInSlot(0)` 會虛報。這條在 gtocore 自己的類裡，
+掛不上 mixin → 只能提 PR 給上游。1.1.0 的「倉內帳目脫同步」診斷會抓到它造成的落差。
 
 ## 上游回報
 
