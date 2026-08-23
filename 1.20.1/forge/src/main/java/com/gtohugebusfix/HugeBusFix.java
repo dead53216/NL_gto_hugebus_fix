@@ -425,7 +425,7 @@ public final class HugeBusFix {
             if (inserted > 0) {
                 long n = FIXED.incrementAndGet();
                 // 1.1.0 這裡壓在前 5 筆，怕洗爆整合包共用的 latest.log。獨立日誌檔之後就不必了：
-                // 「第 6 筆之後才出事的物品完全查不到」正是上一版沒抓到稀土金屬粉的原因。
+                // 一次樣板推送就可能在同一個 tick 內用掉全部 5 筆，之後整場遊戲的插入一律沒有痕跡。
                 detail("導回 #{}：{} 請求 {} 實收 {}（倉遮罩 {}）｜各倉庫存 {}",
                         n, key.getId(), amount, inserted, Long.toBinaryString(route.used),
                         busTrace(route, before, after, claimed));

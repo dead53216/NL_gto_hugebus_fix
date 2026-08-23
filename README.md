@@ -116,8 +116,8 @@ ExternalStorageFacade$ItemHandlerMEFacade.insertExternal      (appeng)
 環境下是額外的失敗點），自己開 `BufferedWriter`；開檔失敗只會退回「只寫 latest.log」，不影響修復。
 
 **為什麼要獨立出去**：1.1.0 把導回記錄壓在前 5 筆，就是怕洗爆整合包共用的 `latest.log`。
-結果實測時第 6 筆之後才出事的物品（稀土金屬粉）完全查不到——5 筆在同一個 tick 就用完了。
-獨立檔之後才敢逐筆全記。
+但一次樣板推送就可能在同一個 tick 內用掉全部 5 筆（實測就是這樣），之後整場遊戲的插入
+一律沒有痕跡。獨立檔之後才敢逐筆全記。
 
 ### latest.log 應該有的行
 
