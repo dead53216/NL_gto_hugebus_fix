@@ -58,7 +58,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class HugeBusFix {
 
     /** 與 {@code VERSION} 檔的 CURRENT_VERSION 同步；印在載入訊息與自檢 3/4，方便對照回報。 */
-    static final String VERSION = "1.2.1";
+    static final String VERSION = "1.3.0";
 
     /** 修復掛點所在類別（AE2 側）。 */
     private static final String AE2_FACADE = "appeng.me.storage.ExternalStorageFacade";
@@ -75,12 +75,13 @@ public final class HugeBusFix {
     /** 分倉互斥最多追蹤這麼多個巨型總線（用 long 當位元遮罩）。超過的一律不設限。 */
     private static final int MAX_TRACKED_BUSES = 64;
 
-    private static final int VERBOSE_LIMIT = 5;
-
-    /** 讀回驗證／帳目脫同步各自的印量上限。這兩種訊息代表真的出事了，給得比 VERBOSE_LIMIT 寬。 */
-    private static final int MISMATCH_LIMIT = 20;
-    private static final int DESYNC_LIMIT = 20;
-
+    /**
+     * 三個流水號，只用來編號、不設上限。
+     *
+     * <p>診斷全部集中在自己的檔案（32 MB 輪替），沒有「別洗爆共用 log」的顧慮了。
+     * 1.1.0／1.2.x 的上限（導回 5 筆、警告各 20 筆）在實測中反而是致命傷：
+     * 一次樣板推送就把 5 筆用光，之後整場遊戲什麼都查不到。
+     */
     private static final AtomicLong FIXED = new AtomicLong();
     private static final AtomicLong MISMATCH = new AtomicLong();
     private static final AtomicLong DESYNC = new AtomicLong();
@@ -125,19 +126,12 @@ public final class HugeBusFix {
     }
 
     /**
-     * 給 latest.log 看得到的訊息（載入、自檢、警告），同時也進獨立日誌檔。
-     *
-     * <p>一律用 ERROR 級別。GTO 整合包的 log 設定會吞掉 mod 構造子階段的 INFO——同工作區
-     * NL_gto_craft_fix 的 {@code [craftfix] 已載入} 就從沒出現在 latest.log / debug.log 裡，
-     * 而 NL_wireless_bind_hud 用 ERROR 全程可見。診斷訊息看不到等於沒有。
+     * 寫一行診斷。全部進 {@code logs/hugebusfix.log}——不再分「重要的也寫 latest.log」，
+     * 那只會讓看 latest.log 的人拿到殘缺版本，同一件事還要維護兩套判斷。
+     * 只有獨立檔寫不出來時才退回 log4j（見 {@link HugeBusLog}）。
      */
     private static void report(String fmt, Object... args) {
-        HugeBusLog.both(fmt, args);
-    }
-
-    /** 逐筆診斷，只寫 {@code logs/hugebusfix.log}，不進 latest.log。 */
-    private static void detail(String fmt, Object... args) {
-        HugeBusLog.detail(fmt, args);
+        HugeBusLog.line(fmt, args);
     }
 
     public static void logLoaded() {
@@ -260,7 +254,7 @@ public final class HugeBusFix {
                 // 流體 facade（FluidHandlerFacade）本來就沒有 IItemHandler，這是正常的，
                 // 只有物品 facade 找不到才代表 AE2 結構與預期不符。
                 if (facadeName.contains("Fluid")) {
-                    detailShape("nofield|" + facadeName, "原樣放行（流體 facade，正常）：{}", facadeName);
+                    reportShape("nofield|" + facadeName, "原樣放行（流體 facade，正常）：{}", facadeName);
                 } else {
                     reportShape("nofield|" + facadeName,
                             "[hugebusfix] ⚠ 原樣放行：{} 裡找不到 IItemHandler 欄位——AE2 結構與本 mod 預期不符，"
@@ -269,7 +263,7 @@ public final class HugeBusFix {
                 return null;
             }
             if (!(f.get(facade) instanceof IItemHandler handler)) {
-                detailShape("badfield|" + facadeName,
+                reportShape("badfield|" + facadeName,
                         "原樣放行：{} 的 {} 欄位不是 IItemHandler（可能只是還沒接上容器）。",
                         facadeName, f.getName());
                 return null;
@@ -304,7 +298,7 @@ public final class HugeBusFix {
                             facadeName, shape, HUGE_BUS_STORAGE);
                 } else {
                     // 正常情況，只寫獨立日誌檔，不吵 latest.log。
-                    detailShape("nobus|" + shape,
+                    reportShape("nobus|" + shape,
                             "原樣放行（非巨型總線，正常）：{}｜子 handler=[{}]", facadeName, shape);
                 }
                 return null;
@@ -365,11 +359,6 @@ public final class HugeBusFix {
     /** 同一種容器形狀只印一次，避免 AE2 反覆重建 facade 時洗版。 */
     private static void reportShape(String key, String fmt, Object... args) {
         if (SEEN_SHAPES.add(key)) report(fmt, args);
-    }
-
-    /** 同上，但只寫獨立日誌檔。 */
-    private static void detailShape(String key, String fmt, Object... args) {
-        if (SEEN_SHAPES.add(key)) detail(fmt, args);
     }
 
     /** 攤平成子 handler 序列。ItemHandlerList 是按 handlers[] 順序累加 slot，所以照陣列順序展開即等價。 */
@@ -458,20 +447,12 @@ public final class HugeBusFix {
         if (!simulate) {
             long[] after = verify(route, key, before, claimed);
             if (inserted > 0) {
-                long n = FIXED.incrementAndGet();
-                // 1.1.0 這裡壓在前 5 筆，怕洗爆整合包共用的 latest.log。獨立日誌檔之後就不必了：
-                // 一次樣板推送就可能在同一個 tick 內用掉全部 5 筆，之後整場遊戲的插入一律沒有痕跡。
-                detail("導回 #{}：{} 請求 {} 實收 {}（倉遮罩 {}）｜各倉庫存 {}",
-                        n, key.getId(), amount, inserted, Long.toBinaryString(route.used),
-                        busTrace(route, before, after, claimed));
-                if (n <= VERBOSE_LIMIT) {
-                    // 庫存軌跡也放進 latest.log：使用者回報時多半只貼這個檔，
-                    // 「宣稱收下多少」與「權威 count 實際變成多少」必須擺在一起才有證據力。
-                    report("[hugebusfix] 導回巨型輸入總線 insertItem：{} 請求 {} 實收 {}（本批已用倉遮罩 {}）"
-                            + "｜各倉庫存 {}｜第 {} 次，latest.log 只留前 {} 次，完整逐筆看 logs/hugebusfix.log",
-                            key.getId(), amount, inserted, Long.toBinaryString(route.used),
-                            busTrace(route, before, after, claimed), n, VERBOSE_LIMIT);
-                }
+                // 不設印量上限：診斷全在自己的檔案裡，32MB 輪替顧著大小。
+                // 1.1.0 壓在前 5 筆，而一次樣板推送就可能在同一個 tick 內用光，
+                // 之後整場遊戲的插入一律沒有痕跡——要查物品去向就是查不到。
+                report("導回 #{}：{} 請求 {} 實收 {}（倉遮罩 {}）｜各倉庫存 {}",
+                        FIXED.incrementAndGet(), key.getId(), amount, inserted,
+                        Long.toBinaryString(route.used), busTrace(route, before, after, claimed));
             }
         }
         return inserted;
@@ -546,29 +527,23 @@ public final class HugeBusFix {
 
             long actual = a - b;
             if (actual != claimed[p]) {
-                long n = MISMATCH.incrementAndGet();
-                if (n <= MISMATCH_LIMIT) {
-                    report("[hugebusfix] ⚠ 讀回驗證不符（第 {}／{} 次）：{} 在第 {} 個子 handler 上，"
-                            + "insertItem 宣稱收下 {}，但該倉權威庫存 {} → {}（實際變化 {}，差 {}）。handler={}。"
-                            + "差值為負代表物品被吃掉了。請把這行連同自檢 2/4、4/4 一起回報。",
-                            n, MISMATCH_LIMIT, key.getId(), p, claimed[p], b, a, actual,
-                            actual - claimed[p], route.parts[p].getClass().getName());
-                }
+                report("[hugebusfix] ⚠ 讀回驗證不符（第 {} 次）：{} 在第 {} 個子 handler 上，"
+                        + "insertItem 宣稱收下 {}，但該倉權威庫存 {} → {}（實際變化 {}，差 {}）。handler={}。"
+                        + "差值為負代表物品被吃掉了。請把這行連同自檢 2/4、4/4 一起回報。",
+                        MISMATCH.incrementAndGet(), key.getId(), p, claimed[p], b, a, actual,
+                        actual - claimed[p], route.parts[p].getClass().getName());
             }
 
             // count 與 getStackInSlot(0) 脫同步是「下一次插入會爆掉」的前兆：
             // 基底 insertItem 結尾的 onContentsChanged 在新版變體會做 count = stacks[0].getCount()。
             long api = apiOf(route.parts[p]);
             if (api >= 0L && api != a) {
-                long n = DESYNC.incrementAndGet();
-                if (n <= DESYNC_LIMIT) {
-                    report("[hugebusfix] ⚠ 倉內帳目脫同步（第 {}／{} 次）：第 {} 個子 handler 權威 count={}，"
-                            + "但 getStackInSlot(0) 回報 {}（差 {}）。handler={}。"
-                            + "若這個 GTOCore 變體沒有覆寫 insertItem（見自檢 2/4），"
-                            + "下一次插入就會把 count 壓成 {}，中間的差額直接消失。",
-                            n, DESYNC_LIMIT, p, a, api, a - api,
-                            route.parts[p].getClass().getName(), api);
-                }
+                report("[hugebusfix] ⚠ 倉內帳目脫同步（第 {} 次）：第 {} 個子 handler 權威 count={}，"
+                        + "但 getStackInSlot(0) 回報 {}（差 {}）。handler={}。"
+                        + "若這個 GTOCore 變體沒有覆寫 insertItem（見自檢 2/4），"
+                        + "下一次插入就會把 count 壓成 {}，中間的差額直接消失。",
+                        DESYNC.incrementAndGet(), p, a, api, a - api,
+                        route.parts[p].getClass().getName(), api);
             }
         }
         return after;

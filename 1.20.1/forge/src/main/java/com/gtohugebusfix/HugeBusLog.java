@@ -16,16 +16,14 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 
 /**
- * 診斷輸出。分兩條路：
+ * 診斷輸出。<b>全部集中在 {@code logs/hugebusfix.log} 一個檔</b>，不設印量上限——
+ * 檔案獨立且有 32 MB 輪替，不需要再靠上限省空間。
  *
- * <ul>
- *   <li><b>{@code logs/hugebusfix.log}（本檔案自己寫）</b>——全部訊息，不設上限。
- *       獨立出來才敢把每一筆插入都記下來：1.1.0 把導回記錄壓在前 5 筆，
- *       就是怕洗爆整合包共用的 {@code latest.log}，結果第 6 筆之後出的事一律查不到。</li>
- *   <li><b>{@code latest.log}（走 log4j，ERROR 級別）</b>——只有載入、自檢、警告這些
- *       「一定要讓人看到」的行。使用者回報時通常只會貼 {@code latest.log}，
- *       關鍵結論必須留在那裡。</li>
- * </ul>
+ * <p>{@code latest.log} 只留一行指路（在 {@link #init}），其餘一概不寫。
+ * 1.2.x 曾把「重要的行」同時寫兩邊，結果是同一件事要維護兩套判斷、
+ * 而且看 {@code latest.log} 的人拿到的永遠是殘缺版本。一個檔案就沒有這個問題。
+ *
+ * <p>唯一的例外是<b>寫檔失敗</b>：那時退回 log4j，否則診斷會整個消失。
  *
  * <p>刻意<b>不</b>用 log4j 的程式化 appender：那要碰 log4j-core 的內部 API，
  * 在 Forge 的 module 環境下是額外的失敗點，而這個檔案唯一的職責就是「一定要寫得出來」。
@@ -65,27 +63,25 @@ final class HugeBusLog {
                 return;
             }
         }
-        both("[hugebusfix] === NL_gto_hugebus_fix v{} 診斷日誌｜{} ===", version,
+        line("[hugebusfix] === NL_gto_hugebus_fix v{} 診斷日誌｜{} ===", version,
                 LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
-        LOG.error("[hugebusfix] 逐筆診斷寫在 {}（latest.log 只留載入、自檢與警告）。", file);
+        // latest.log 唯一會出現的一行：告訴看它的人真正的診斷在哪。
+        LOG.error("[hugebusfix] v{} 診斷全部寫在 {}（latest.log 不再重複）。", version, file);
     }
 
-    /** 兩邊都寫：{@code latest.log} 看得到，獨立檔也有。給載入、自檢、警告用。 */
-    static void both(String fmt, Object... args) {
+    /**
+     * 寫一行診斷。全部集中在獨立檔；只有在寫檔壞掉時才退回 {@code latest.log}，
+     * 免得診斷整個消失。
+     */
+    static void line(String fmt, Object... args) {
         String msg = format(fmt, args);
-        LOG.error(msg);
-        write(msg);
+        if (!write(msg)) LOG.error(msg);
     }
 
-    /** 只寫獨立檔。給逐筆插入這種高頻記錄用。 */
-    static void detail(String fmt, Object... args) {
-        if (broken) return;
-        write(format(fmt, args));
-    }
-
-    private static void write(String msg) {
+    /** @return 是否確實寫進獨立檔；false 代表呼叫端要自己退回 log4j。 */
+    private static boolean write(String msg) {
         synchronized (LOCK) {
-            if (broken || out == null) return;
+            if (broken || out == null) return false;
             try {
                 String line = "[" + LocalDateTime.now().format(STAMP) + "] " + msg + System.lineSeparator();
                 out.write(line);
@@ -98,9 +94,11 @@ final class HugeBusLog {
                     roll();
                     open();
                 }
+                return true;
             } catch (Throwable t) {
                 broken = true;
-                LOG.error("[hugebusfix] 獨立日誌寫入失敗（{}）——之後只寫 latest.log。", t.toString());
+                LOG.error("[hugebusfix] 獨立日誌寫入失敗（{}）——之後全部改寫 latest.log。", t.toString());
+                return false;
             }
         }
     }
