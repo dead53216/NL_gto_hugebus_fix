@@ -17,6 +17,8 @@ public final class GtoHugeBusFixMod {
     public static final String MODID = "gto_hugebus_fix";
 
     public GtoHugeBusFixMod() {
+        // 先開獨立日誌檔，載入訊息才進得去。
+        HugeBusLog.init(HugeBusFix.VERSION);
         HugeBusFix.logLoaded();
         // 自檢排在 ServerStarting：這時已離開 mod 載入階段，log 一定出得來，
         // 且 gtceu / gtocore 的類都已經可以載入（自檢要 Class.forName 它們）。
@@ -33,5 +35,6 @@ public final class GtoHugeBusFixMod {
 
     private static void onServerStopped(ServerStoppedEvent event) {
         HugeBusFix.clearServer();
+        // 不關檔：同一次遊戲可能再進世界一次，關掉就沒得寫了。逐行 flush 已保證內容落地。
     }
 }

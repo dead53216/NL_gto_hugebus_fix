@@ -7,8 +7,6 @@ import net.minecraftforge.items.IItemHandler;
 
 import appeng.api.stacks.AEItemKey;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 
 import java.lang.reflect.Array;
 import java.lang.reflect.Field;
@@ -59,10 +57,8 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class HugeBusFix {
 
-    private static final Logger LOG = LogManager.getLogger("gtohugebusfix");
-
     /** 與 {@code VERSION} 檔的 CURRENT_VERSION 同步；印在載入訊息與自檢 3/4，方便對照回報。 */
-    private static final String VERSION = "1.1.0";
+    static final String VERSION = "1.2.0";
 
     /** 修復掛點所在類別（AE2 側）。 */
     private static final String AE2_FACADE = "appeng.me.storage.ExternalStorageFacade";
@@ -129,12 +125,19 @@ public final class HugeBusFix {
     }
 
     /**
-     * 一律用 ERROR 級別。GTO 整合包的 log 設定會吞掉 mod 構造子階段的 INFO——同工作區
+     * 給 latest.log 看得到的訊息（載入、自檢、警告），同時也進獨立日誌檔。
+     *
+     * <p>一律用 ERROR 級別。GTO 整合包的 log 設定會吞掉 mod 構造子階段的 INFO——同工作區
      * NL_gto_craft_fix 的 {@code [craftfix] 已載入} 就從沒出現在 latest.log / debug.log 裡，
      * 而 NL_wireless_bind_hud 用 ERROR 全程可見。診斷訊息看不到等於沒有。
      */
     private static void report(String fmt, Object... args) {
-        LOG.error(fmt, args);
+        HugeBusLog.both(fmt, args);
+    }
+
+    /** 逐筆診斷，只寫 {@code logs/hugebusfix.log}，不進 latest.log。 */
+    private static void detail(String fmt, Object... args) {
+        HugeBusLog.detail(fmt, args);
     }
 
     public static void logLoaded() {
@@ -254,14 +257,20 @@ public final class HugeBusFix {
         try {
             Field f = findHandlerField(facade.getClass());
             if (f == null) {
-                reportShape("nofield|" + facadeName,
-                        "[hugebusfix] 原樣放行：{} 裡找不到 IItemHandler 欄位——AE2 版本與本 mod 預期不符，"
-                                + "本 mod 對這個容器完全不介入。請回報這行。", facadeName);
+                // 流體 facade（FluidHandlerFacade）本來就沒有 IItemHandler，這是正常的，
+                // 只有物品 facade 找不到才代表 AE2 結構與預期不符。
+                if (facadeName.contains("Fluid")) {
+                    detailShape("nofield|" + facadeName, "原樣放行（流體 facade，正常）：{}", facadeName);
+                } else {
+                    reportShape("nofield|" + facadeName,
+                            "[hugebusfix] ⚠ 原樣放行：{} 裡找不到 IItemHandler 欄位——AE2 結構與本 mod 預期不符，"
+                                    + "本 mod 對這個容器完全不介入。請回報這行。", facadeName);
+                }
                 return null;
             }
             if (!(f.get(facade) instanceof IItemHandler handler)) {
-                reportShape("badfield|" + facadeName,
-                        "[hugebusfix] 原樣放行：{} 的 {} 欄位不是 IItemHandler，本 mod 不介入。請回報這行。",
+                detailShape("badfield|" + facadeName,
+                        "原樣放行：{} 的 {} 欄位不是 IItemHandler（可能只是還沒接上容器）。",
                         facadeName, f.getName());
                 return null;
             }
@@ -280,12 +289,24 @@ public final class HugeBusFix {
 
             // 1.0.4 這條是靜默 return null：受影響的使用者 log 裡什麼都不會有，
             // 「認不出總線」與「根本沒推料」長得一模一樣。現在一定留下痕跡。
+            //
+            // 但絕大多數放行都是<b>正常的</b>——普通輸入／輸出總線用的是 gtceu 基底的
+            // NotifiableItemStackHandler，本來就不該介入。1.1.0 對這些也喊「請回報這行」，
+            // 等於把正常機器標成災情。只有類名帶 Huge 卻對不上內建字串（＝GTOCore 改過名）
+            // 才是真的要人回報。
             if (buses == 0) {
-                reportShape("nobus|" + shape,
-                        "[hugebusfix] 原樣放行：{} 底下沒有本 mod 認得的巨型輸入總線，不介入。子 handler=[{}]。"
-                                + "若這台確實是巨型輸入總線，代表這個 GTOCore 版本的類別名與本 mod 內建的"
-                                + "字串不符（內建：{}），修復對你完全沒有生效——請回報這行。",
-                        facadeName, shape, HUGE_BUS_STORAGE);
+                boolean looksHuge = shape.indexOf("Huge") >= 0;
+                if (looksHuge) {
+                    reportShape("nobus|" + shape,
+                            "[hugebusfix] ⚠ 疑似巨型輸入總線但認不出來，只好原樣放行：{}。子 handler=[{}]。"
+                                    + "類名帶 Huge 卻對不上本 mod 內建的字串（內建：{}）"
+                                    + "＝這個 GTOCore 版本改過類名，修復對你完全沒有生效——請回報這行。",
+                            facadeName, shape, HUGE_BUS_STORAGE);
+                } else {
+                    // 正常情況，只寫獨立日誌檔，不吵 latest.log。
+                    detailShape("nobus|" + shape,
+                            "原樣放行（非巨型總線，正常）：{}｜子 handler=[{}]", facadeName, shape);
+                }
                 return null;
             }
 
@@ -309,6 +330,11 @@ public final class HugeBusFix {
     /** 同一種容器形狀只印一次，避免 AE2 反覆重建 facade 時洗版。 */
     private static void reportShape(String key, String fmt, Object... args) {
         if (SEEN_SHAPES.add(key)) report(fmt, args);
+    }
+
+    /** 同上，但只寫獨立日誌檔。 */
+    private static void detailShape(String key, String fmt, Object... args) {
+        if (SEEN_SHAPES.add(key)) detail(fmt, args);
     }
 
     /** 攤平成子 handler 序列。ItemHandlerList 是按 handlers[] 順序累加 slot，所以照陣列順序展開即等價。 */
@@ -395,16 +421,35 @@ public final class HugeBusFix {
 
         int inserted = amount - remaining.getCount();
         if (!simulate) {
-            verify(route, key, before, claimed);
+            long[] after = verify(route, key, before, claimed);
             if (inserted > 0) {
                 long n = FIXED.incrementAndGet();
+                // 1.1.0 這裡壓在前 5 筆，怕洗爆整合包共用的 latest.log。獨立日誌檔之後就不必了：
+                // 「第 6 筆之後才出事的物品完全查不到」正是上一版沒抓到稀土金屬粉的原因。
+                detail("導回 #{}：{} 請求 {} 實收 {}（倉遮罩 {}）｜各倉庫存 {}",
+                        n, key.getId(), amount, inserted, Long.toBinaryString(route.used),
+                        busTrace(route, before, after, claimed));
                 if (n <= VERBOSE_LIMIT) {
-                    report("[hugebusfix] 導回巨型輸入總線 insertItem：{} 請求 {} 實收 {}（本批已用倉遮罩 {}；第 {} 次，只印前 {} 次）",
+                    report("[hugebusfix] 導回巨型輸入總線 insertItem：{} 請求 {} 實收 {}（本批已用倉遮罩 {}；"
+                            + "第 {} 次，latest.log 只留前 {} 次，完整逐筆看 logs/hugebusfix.log）",
                             key.getId(), amount, inserted, Long.toBinaryString(route.used), n, VERBOSE_LIMIT);
                 }
             }
         }
         return inserted;
+    }
+
+    /** 把「這次插入動到哪些倉、各自從多少變成多少」攤成一行，逐筆記錄用。 */
+    private static String busTrace(Route route, long[] before, long[] after, long[] claimed) {
+        if (before == null || after == null || claimed == null) return "(無)";
+        StringBuilder sb = new StringBuilder();
+        for (int p = 0; p < route.parts.length; p++) {
+            if (!route.hugeBus[p] || claimed[p] == 0L) continue;
+            if (sb.length() > 0) sb.append(", ");
+            sb.append('#').append(p).append(' ').append(before[p]).append("->").append(after[p])
+                    .append("(宣稱+").append(claimed[p]).append(')');
+        }
+        return sb.length() == 0 ? "(沒有巨型總線收料)" : sb.toString();
     }
 
     private static ItemStack run(Route route, ItemStack remaining, boolean simulate, long skipMask, long[] claimed) {
@@ -451,8 +496,8 @@ public final class HugeBusFix {
         return out;
     }
 
-    private static void verify(Route route, AEItemKey key, long[] before, long[] claimed) {
-        if (before == null || claimed == null) return;
+    private static long[] verify(Route route, AEItemKey key, long[] before, long[] claimed) {
+        if (before == null || claimed == null) return null;
         long[] after = snapshot(route);
 
         for (int p = 0; p < route.parts.length; p++) {
@@ -488,6 +533,7 @@ public final class HugeBusFix {
                 }
             }
         }
+        return after;
     }
 
     /** 巨型總線的權威庫存＝存料 handler 的 {@code long count}。讀不到回 -1。 */

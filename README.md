@@ -102,9 +102,28 @@ ExternalStorageFacade$ItemHandlerMEFacade.insertExternal      (appeng)
 同工作區 `NL_gto_craft_fix` 的 `[craftfix] 已載入` 就從沒出現在 `latest.log`／`debug.log` 裡，
 而 `NL_wireless_bind_hud` 用 ERROR 全程可見。看不到的診斷訊息等於沒有。
 
+### 日誌分兩個檔（1.2.0 起）
+
+| 檔案 | 內容 |
+|---|---|
+| `logs/hugebusfix.log` | **全部**訊息，逐筆插入不設上限。查物品去向看這個。 |
+| `logs/latest.log` | 只有載入、四行自檢、警告。使用者回報通常只貼這個，關鍵結論必須留在裡面。 |
+
+`hugebusfix.log` 每次啟動遊戲會覆寫，前一次保留成 `hugebusfix.log.old`；超過 32 MB 也會換檔。
+逐行 flush，遊戲當掉或直接關視窗都不會掉最後幾行。
+
+實作刻意**不用** log4j 的程式化 appender（要碰 log4j-core 內部 API，在 Forge 的 module
+環境下是額外的失敗點），自己開 `BufferedWriter`；開檔失敗只會退回「只寫 latest.log」，不影響修復。
+
+**為什麼要獨立出去**：1.1.0 把導回記錄壓在前 5 筆，就是怕洗爆整合包共用的 `latest.log`。
+結果實測時第 6 筆之後才出事的物品（稀土金屬粉）完全查不到——5 筆在同一個 tick 就用完了。
+獨立檔之後才敢逐筆全記。
+
+### latest.log 應該有的行
+
 `logs/latest.log` 搜 `[hugebusfix]`，**進世界後**應該有五行：
 
-1. `已載入 v1.1.0：...` —— mod 進來了。
+1. `已載入 v1.2.0：...` —— mod 進來了。
 2. `自檢 1/4：mixin 已套用到 appeng.me.storage.ExternalStorageFacade ✓ 修復生效中。`
    —— **直接斷定**，不靠「有沒有攔截記錄」這種會被「剛好沒觸發」混淆的間接證據：
    mixin 會把空標記介面 `HugeBusFixAeApplied` 加到目標類上，自檢用 `isAssignableFrom` 檢查。
@@ -116,11 +135,23 @@ ExternalStorageFacade$ItemHandlerMEFacade.insertExternal      (appeng)
 5. `自檢 4/4：<handler> 覆寫方法=[…]` —— handler 實際覆寫的方法表，
    變體判定的原始依據；GTOCore 改版時靠這行就能認出新形狀。
 
-之後每種**容器形狀**第一次遇到時印一行（同形狀只印一次）：認得就是
-`認出巨型輸入總線：N 個子 handler，其中 K 個是巨型總線…`，認不得則是
-`原樣放行：… 底下沒有本 mod 認得的巨型輸入總線…` 並附上實際的子 handler 類名。
-真的推料進去時再印 `導回巨型輸入總線 insertItem：<物品> 請求 N 實收 M（本批已用倉遮罩 …）`（只印前 5 次）。
-遮罩就是分倉狀態：同批第二份相同材料會看到遮罩非 0，代表前一個倉被跳過了。
+之後每種**容器形狀**第一次遇到時記一行（同形狀只記一次）。放行分兩級：
+
+- **子 handler 類名帶 `Huge` 卻對不上內建字串** → `⚠ 疑似巨型輸入總線但認不出來` 進 `latest.log`。
+  這代表 GTOCore 改過類名，修復對你沒生效，要回報。
+- **一般機器**（`NotifiableItemStackHandler`）、**流體 facade**（`FluidHandlerFacade`）
+  → 只寫 `hugebusfix.log`，因為放行本來就是對的。
+
+  > `HugeNotifiableItemStackHandler extends NotifiableItemStackHandler`，差別在建構時塞的 `storage`：
+  > 前者 1 格 + `HugeCustomItemStackHandler`（`long count`、`getSlotLimit`=MAX_VALUE），
+  > 後者 N 格 + 普通 `CustomItemStackHandler`（每槽 64）。看到後者就是普通總線，不該介入。
+  >
+  > 1.1.0 對所有放行都喊「請回報這行」，等於把正常機器標成災情——1.2.0 修掉。
+
+真的推料進去時，`hugebusfix.log` 逐筆記
+`導回 #N：<物品> 請求 N 實收 M（倉遮罩 …）｜各倉庫存 #p A->B(宣稱+C)`，
+`latest.log` 只留前 5 筆當存在證明。遮罩就是分倉狀態：同批第二份相同材料會看到遮罩非 0，
+代表前一個倉被跳過了。`各倉庫存` 是讀回驗證的原始數據，可以直接追某個物品的數量變化。
 
 ### 讀回驗證（1.1.0 起）
 
