@@ -58,7 +58,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class HugeBusFix {
 
     /** 與 {@code VERSION} 檔的 CURRENT_VERSION 同步；印在載入訊息與自檢 3/4，方便對照回報。 */
-    static final String VERSION = "1.2.0";
+    static final String VERSION = "1.2.1";
 
     /** 修復掛點所在類別（AE2 側）。 */
     private static final String AE2_FACADE = "appeng.me.storage.ExternalStorageFacade";
@@ -315,15 +315,50 @@ public final class HugeBusFix {
             for (int i = 0; i < fa.length; i++) {
                 fa[i] = flags.get(i);
             }
+            Route route = new Route(pa, fa);
             reportShape("ok|" + shape,
                     "[hugebusfix] 認出巨型輸入總線：{} 個子 handler，其中 {} 個是巨型總線，"
                             + "這個容器的 AE2 插入改走 insertItem。子 handler=[{}]（同形狀只印一次）。",
                     pa.length, buses, shape);
-            return new Route(pa, fa);
+            probeVerifier(route, shape.toString());
+            return route;
         } catch (Throwable t) {
             reportShape("fail|" + facadeName + "|" + t,
                     "[hugebusfix] 判定 facade {} 失敗（{}）——保守起見原樣放行。", facadeName, t.toString());
             return null;
+        }
+    }
+
+    /**
+     * 認出總線的當下就試讀一次權威庫存，把結果印進 latest.log。
+     *
+     * <p><b>為什麼一定要有這行。</b>讀回驗證只在對不上時才出聲，所以「沒有警告」有兩種
+     * 完全相反的意思：真的沒問題，或者<b>驗證根本沒跑</b>（讀不到 {@code storage}／
+     * {@code count} 欄位時 {@code storedOf} 回 -1，{@code verify} 直接跳過，一聲不吭）。
+     * 少了這個正面訊號，就會拿「沒有警告」去推論「插入路徑沒問題」——那是無效推論。
+     */
+    private static void probeVerifier(Route route, String shape) {
+        int ok = 0;
+        int fail = 0;
+        String firstFail = null;
+        for (int p = 0; p < route.parts.length; p++) {
+            if (!route.hugeBus[p]) continue;
+            if (storedOf(route.parts[p]) >= 0L) {
+                ok++;
+            } else {
+                fail++;
+                if (firstFail == null) firstFail = route.parts[p].getClass().getName();
+            }
+        }
+        if (fail == 0) {
+            reportShape("probe|" + shape,
+                    "[hugebusfix] 讀回驗證：可用 ✓ {} 個巨型總線的權威 count 都讀得到。"
+                            + "之後若沒有『讀回驗證不符』的警告，才代表插入真的都如實入帳。", ok);
+        } else {
+            reportShape("probe|" + shape,
+                    "[hugebusfix] ⚠ 讀回驗證：不可用！{} 個巨型總線讀不到權威 count（可讀 {} 個，"
+                            + "第一個失敗的 handler={}）。這些倉的插入無法驗證，"
+                            + "「沒有警告」不代表沒事——請回報這行。", fail, ok, firstFail);
         }
     }
 
@@ -430,9 +465,12 @@ public final class HugeBusFix {
                         n, key.getId(), amount, inserted, Long.toBinaryString(route.used),
                         busTrace(route, before, after, claimed));
                 if (n <= VERBOSE_LIMIT) {
-                    report("[hugebusfix] 導回巨型輸入總線 insertItem：{} 請求 {} 實收 {}（本批已用倉遮罩 {}；"
-                            + "第 {} 次，latest.log 只留前 {} 次，完整逐筆看 logs/hugebusfix.log）",
-                            key.getId(), amount, inserted, Long.toBinaryString(route.used), n, VERBOSE_LIMIT);
+                    // 庫存軌跡也放進 latest.log：使用者回報時多半只貼這個檔，
+                    // 「宣稱收下多少」與「權威 count 實際變成多少」必須擺在一起才有證據力。
+                    report("[hugebusfix] 導回巨型輸入總線 insertItem：{} 請求 {} 實收 {}（本批已用倉遮罩 {}）"
+                            + "｜各倉庫存 {}｜第 {} 次，latest.log 只留前 {} 次，完整逐筆看 logs/hugebusfix.log",
+                            key.getId(), amount, inserted, Long.toBinaryString(route.used),
+                            busTrace(route, before, after, claimed), n, VERBOSE_LIMIT);
                 }
             }
         }
@@ -569,11 +607,18 @@ public final class HugeBusFix {
         for (Class<?> c = pc; c != null && c != Object.class; c = c.getSuperclass()) {
             for (Field f : c.getDeclaredFields()) {
                 if (Modifier.isStatic(f.getModifiers())) continue;
-                f.setAccessible(true);
-                Object v = f.get(part);
-                if (v != null && HUGE_BUS_STORAGE.equals(v.getClass().getName())) {
-                    STORAGE_FIELD.put(pc, f);
-                    return v;
+                // 每個欄位各自 try：1.2.0 是整段共用一個 try，只要某個欄位的
+                // setAccessible／get 丟例外，後面真正要找的 storage 就永遠掃不到，
+                // 而且外層 catch 會把它變成「讀不到」→ 讀回驗證整個靜默跳過。
+                try {
+                    f.setAccessible(true);
+                    Object v = f.get(part);
+                    if (v != null && HUGE_BUS_STORAGE.equals(v.getClass().getName())) {
+                        STORAGE_FIELD.put(pc, f);
+                        return v;
+                    }
+                } catch (Throwable ignored) {
+                    // 這個欄位讀不到不代表別的也讀不到，繼續掃。
                 }
             }
         }

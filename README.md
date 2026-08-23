@@ -123,7 +123,7 @@ ExternalStorageFacade$ItemHandlerMEFacade.insertExternal      (appeng)
 
 `logs/latest.log` 搜 `[hugebusfix]`，**進世界後**應該有五行：
 
-1. `已載入 v1.2.0：...` —— mod 進來了。
+1. `已載入 v1.2.1：...` —— mod 進來了。
 2. `自檢 1/4：mixin 已套用到 appeng.me.storage.ExternalStorageFacade ✓ 修復生效中。`
    —— **直接斷定**，不靠「有沒有攔截記錄」這種會被「剛好沒觸發」混淆的間接證據：
    mixin 會把空標記介面 `HugeBusFixAeApplied` 加到目標類上，自檢用 `isAssignableFrom` 檢查。
@@ -162,6 +162,12 @@ ExternalStorageFacade$ItemHandlerMEFacade.insertExternal      (appeng)
 所以 1.1.0 在每次真實插入的前後，各讀一次總線的**權威數量**（存料 handler 的 `long count` 欄位，
 反射取得，兩個變體都有），跟 `insertItem` 宣稱收下的量逐個子 handler 對帳：
 
+- **認出總線的當下就先探一次**，把結果印進 `latest.log`：
+  `讀回驗證：可用 ✓ N 個巨型總線的權威 count 都讀得到` 或 `⚠ 讀回驗證：不可用！…`。
+  **沒有這行就不要用「沒有警告」去推論「插入沒問題」。** 讀回驗證只在對不上時出聲，
+  所以「沒警告」有兩種相反的意思：真的沒事，或**它根本沒跑**（讀不到 `storage`／`count`
+  欄位時 `storedOf` 回 −1，`verify` 直接跳過，一聲不吭）。1.2.0 少了這個正面訊號，
+  導致拿「0 筆不符」去推論「不是插入路徑丟的」——那是無效推論。
 - 對不上 → `⚠ 讀回驗證不符：… 宣稱收下 X，但該倉權威庫存 A → B（實際變化 C，差 D）`。
   **差值為負就是物品被吃掉了。**（最多印 20 次）
 - `count` 與 `getStackInSlot(0)` 不一致 → `⚠ 倉內帳目脫同步：…`。
@@ -170,6 +176,13 @@ ExternalStorageFacade$ItemHandlerMEFacade.insertExternal      (appeng)
 
 純觀測，不改變任何插入行為。所有計數與限流**每次進世界歸零**（1.0.4 是整個 JVM 只印一輪，
 第二次進世界後完全靜音）。
+
+**讀回驗證涵蓋不到的地方**（這些位置掉東西，它一句話都不會說）：
+
+- **被放行的容器**——只驗認出來的巨型總線，`原樣放行` 的一律沒驗。
+- **取出側**——只掛 AE2 的插入路徑，機器消耗與 `extractItem` 都沒有觀測點；
+  已知未修的 `extract()` 虛報就在這一側。
+- **沒走 `ExternalStorageFacade` 的路徑**——例如樣板供應器直接推鄰接容器。
 
 > 測試前把那個巨型輸入總線**敲掉重放**（或重載世界），先把已經堵死的幽靈槽清乾淨，
 > 否則修好了也會被舊狀態擋住。
