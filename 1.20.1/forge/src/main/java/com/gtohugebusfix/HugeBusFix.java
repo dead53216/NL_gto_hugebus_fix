@@ -51,6 +51,12 @@ import java.util.concurrent.atomic.AtomicLong;
  * 兩次都被同一個倉吃光 → 第二個倉永遠空著，配方不成立。
  * 修 Bug 1 之前這個問題被「基底 insert 上限 64」意外遮住了。
  *
+ * <p><b>Bug 3：分倉把整批料推到用不到的倉（1.4.0 修）。</b>分倉的「一批」原本定義成
+ * 「一個 server tick」，但 AE2 一個 tick 可以連推好幾次樣板——實測 1 毫秒內推了 4 次。
+ * 第 2 次推送時遮罩還留著第 1 次的，整套材料被擠到後半段的倉，配方讀不到、料就卡死在那裡。
+ * 玩家看到的是「ME 扣了料、機器不動」，跟 Bug 1 的被吃掉很像但機制完全不同。
+ * 批次邊界的判定見 {@link #insert}。
+ *
  * <p><b>修法</b>：在 AE2 的 {@code ExternalStorageFacade} 攔截，只在底下是巨型總線時，
  * 改用標準 {@code IItemHandler.insertItem}（巨型總線對這條有正確覆寫），並且
  * <b>同一批推送內一個巨型總線只收一份</b>。其他容器一律原路放行。
@@ -58,7 +64,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class HugeBusFix {
 
     /** 與 {@code VERSION} 檔的 CURRENT_VERSION 同步；印在載入訊息與自檢 3/4，方便對照回報。 */
-    static final String VERSION = "1.3.0";
+    static final String VERSION = "1.4.0";
 
     /** 修復掛點所在類別（AE2 側）。 */
     private static final String AE2_FACADE = "appeng.me.storage.ExternalStorageFacade";
@@ -105,7 +111,7 @@ public final class HugeBusFix {
     private static final Map<Class<?>, Field> COUNT_FIELD = new ConcurrentHashMap<>();
     private static final Set<Class<?>> NO_COUNT = ConcurrentHashMap.newKeySet();
 
-    /** 取 tick 用；「同一批推送」＝同一個 server tick。ServerStopped 會清掉，避免留住舊 server。 */
+    /** 取 tick 用（批次邊界見 {@link #insert}）。ServerStopped 會清掉，避免留住舊 server。 */
     private static volatile MinecraftServer server;
 
     private HugeBusFix() {}
@@ -115,9 +121,13 @@ public final class HugeBusFix {
 
         private final IItemHandler[] parts;
         private final boolean[] hugeBus;
-        /** 本批（同一 tick）已經收過料的巨型總線位元遮罩。 */
+        /** 本批已經收過料的巨型總線位元遮罩。 */
         private long used;
         private int batchTick = Integer.MIN_VALUE;
+        /** 本批第一個插入的物品；再看到它就是樣板重頭推＝新的一批。 */
+        private AEItemKey batchFirstKey;
+        /** 本批已經插了幾筆；為 0 時第一個物品還沒定下來，不能拿來判斷重頭。 */
+        private int batchInserts;
 
         private Route(IItemHandler[] parts, boolean[] hugeBus) {
             this.parts = parts;
@@ -419,15 +429,37 @@ public final class HugeBusFix {
     /**
      * 取代 {@code insertExternal}：用標準 {@code insertItem} 逐個子 handler 插入，回傳實際接受的數量。
      *
-     * <p><b>分倉規則</b>：同一個 server tick 內（＝同一次樣板推送），已經收過料的巨型總線會被跳過，
-     * 逼第二份相同材料落到下一個空倉——裝配線要求「第 i 格進第 i 倉」。跳過後若還有剩，
-     * 再<b>不設限跑一次</b>補完，確保收到的量不會比不分倉時少（不製造新的吞物品）。
+     * <p><b>分倉規則</b>：同一批推送內，已經收過料的巨型總線會被跳過，逼第二份相同材料落到
+     * 下一個空倉——裝配線要求「第 i 格進第 i 倉」。跳過後若還有剩，再<b>不設限跑一次</b>補完，
+     * 確保收到的量不會比不分倉時少（不製造新的吞物品）。
+     *
+     * <p><b>「一批」怎麼認（1.4.0 修正）。</b>1.0.4～1.3.0 把「一批」定義成「一個 server tick」，
+     * <b>那是錯的</b>：AE2 一個 tick 內可以連推好幾次樣板。實測 log（16 個巨型總線、配方 8 種材料）
+     * 在 {@code 14:24:44.763~.764} 這 1 毫秒內推了 4 次：
+     *
+     * <pre>
+     * 第 1 次 → #0..#7   遮罩累積到 11111111        ✓
+     * 第 2 次 → #8..#15  遮罩被上一次塞住，整套被擠走 ✗ 配方讀不到，料卡死
+     * 第 3 次 → #0..#7   遮罩 16 位全滿，跳過失效，反而正確 ✓
+     * 第 4 次 → #0..#7   同上                        ✓
+     * </pre>
+     *
+     * 所以改用「<b>收到的物品等於本批第一個物品</b>」當新一批的訊號——那正是樣板重頭推的樣子。
+     * 比對用 {@link AEItemKey#equals}（含 NBT），不能只比 item id：觸發這個 bug 的配方
+     * 正是「同種材料其中一個用模具改名以免堆疊」，改名前後 id 相同、只有 NBT 不同。
      */
     public static int insert(Route route, AEItemKey key, int amount, boolean simulate) {
         int tick = currentTick();
-        if (!simulate && tick != route.batchTick) {
-            route.batchTick = tick;
-            route.used = 0L;
+        if (!simulate) {
+            boolean newTick = tick != route.batchTick;
+            boolean restarted = route.batchInserts > 0 && key.equals(route.batchFirstKey);
+            if (newTick || restarted) {
+                route.batchTick = tick;
+                route.used = 0L;
+                route.batchFirstKey = key;
+                route.batchInserts = 0;
+            }
+            route.batchInserts++;
         }
 
         // 讀回驗證用：插入前的權威庫存，以及每個子 handler 各自「宣稱」收下多少。
@@ -451,11 +483,27 @@ public final class HugeBusFix {
                 // 1.1.0 壓在前 5 筆，而一次樣板推送就可能在同一個 tick 內用光，
                 // 之後整場遊戲的插入一律沒有痕跡——要查物品去向就是查不到。
                 report("導回 #{}：{} 請求 {} 實收 {}（倉遮罩 {}）｜各倉庫存 {}",
-                        FIXED.incrementAndGet(), key.getId(), amount, inserted,
+                        FIXED.incrementAndGet(), describe(key), amount, inserted,
                         Long.toBinaryString(route.used), busTrace(route, before, after, claimed));
             }
         }
         return inserted;
+    }
+
+    /**
+     * 物品的記錄用名稱。<b>一定要帶上 NBT 特徵</b>：{@code key.getId()} 只有物品 id，
+     * 而觸發分倉問題的配方正是「同種材料其中一個用模具改名以免堆疊」——改名前後 id 一模一樣，
+     * 只有 NBT 不同。1.3.0 以前的 log 印不出差別，同一行看不出是哪一份，等於查不下去。
+     */
+    private static String describe(AEItemKey key) {
+        String id = key.getId().toString();
+        try {
+            ItemStack s = key.toStack(1);
+            if (s.getTag() == null) return id;
+            return id + "[改名:" + s.getHoverName().getString() + "]";
+        } catch (Throwable t) {
+            return id + "[NBT?]";
+        }
     }
 
     /** 把「這次插入動到哪些倉、各自從多少變成多少」攤成一行，逐筆記錄用。 */
@@ -530,7 +578,7 @@ public final class HugeBusFix {
                 report("[hugebusfix] ⚠ 讀回驗證不符（第 {} 次）：{} 在第 {} 個子 handler 上，"
                         + "insertItem 宣稱收下 {}，但該倉權威庫存 {} → {}（實際變化 {}，差 {}）。handler={}。"
                         + "差值為負代表物品被吃掉了。請把這行連同自檢 2/4、4/4 一起回報。",
-                        MISMATCH.incrementAndGet(), key.getId(), p, claimed[p], b, a, actual,
+                        MISMATCH.incrementAndGet(), describe(key), p, claimed[p], b, a, actual,
                         actual - claimed[p], route.parts[p].getClass().getName());
             }
 
